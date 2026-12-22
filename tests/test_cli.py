@@ -1,6 +1,10 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from etlmig.cli import main
+from tests.conftest import EXPORTS
 
 
 def test_version_flag_prints_the_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -14,3 +18,22 @@ def test_a_command_is_required() -> None:
     with pytest.raises(SystemExit) as exit_info:
         main([])
     assert exit_info.value.code == 2
+
+
+def test_missing_exports_exit_with_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["assess", str(tmp_path), "--out", str(tmp_path / "out")]) == 2
+    assert capsys.readouterr().err.startswith("error: no .xml export files")
+
+
+def test_assess_prints_a_summary_and_writes_both_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["assess", str(EXPORTS), "--out", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "Parsed 7 mappings, 2 workflows, 9 sources and 8 targets." in output
+    assert "Manual attention: 5 item(s)" in output
+    assert (tmp_path / "inventory.md").read_text(encoding="utf-8").startswith("# Assessment")
+    inventory = json.loads((tmp_path / "inventory.json").read_text(encoding="utf-8"))
+    assert [m["name"] for m in inventory["mappings"] if m["band"] == "High"] == ["m_DIM_DEALER"]
