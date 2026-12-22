@@ -120,7 +120,7 @@ class Inventory:
 
 
 def build_inventory(repository: Repository) -> Inventory:
-    mappings = tuple(_mapping_inventory(m) for _, m in sorted(repository.mappings.items()))
+    mappings = tuple(inspect_mapping(m) for _, m in sorted(repository.mappings.items()))
     workflow_items = tuple(
         ManualItem(
             location=f"{workflow.name} / {task.name}",
@@ -134,7 +134,8 @@ def build_inventory(repository: Repository) -> Inventory:
     return Inventory(mappings, workflow_items)
 
 
-def _mapping_inventory(mapping: Mapping) -> MappingInventory:
+def inspect_mapping(mapping: Mapping) -> MappingInventory:
+    """Inventory one mapping: its expressions, manual attention items and complexity."""
     expressions: list[ExpressionUse] = []
     manual_items: list[ManualItem] = []
     complexity = 0

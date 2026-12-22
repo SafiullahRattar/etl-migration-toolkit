@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from etlmig import __version__
+from etlmig.baseline import run_baseline
 from etlmig.errors import ToolkitError
 from etlmig.inventory import build_inventory
 from etlmig.inventory_report import render_inventory
@@ -83,6 +84,17 @@ def _plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _baseline(args: argparse.Namespace) -> int:
+    results = run_baseline(load_repository(args.exports), args.data, args.out)
+    rows: list[Sequence[object]] = [("Wave", "Mapping", "Result")]
+    rows += [(result.wave, result.mapping, result.status) for result in results]
+    print(_columns(rows))
+    print()
+    tables = sum(len(result.rows) for result in results)
+    print(f"Wrote {tables} baseline tables to {args.out.as_posix()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="etlmig",
@@ -120,6 +132,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--out", type=Path, default=Path("out/plan"), help="report directory")
     plan.set_defaults(run=_plan)
+
+    baseline = commands.add_parser(
+        "baseline",
+        parents=[exports],
+        help="execute the mappings over seed data to produce the legacy baseline",
+        description="Run every mapping in plan order through the built-in interpreter of the "
+        "supported PowerCenter subset and write each target table as JSON Lines. This output "
+        "stands in for the results of the legacy system. Mappings with manual attention "
+        "items are skipped.",
+    )
+    baseline.add_argument(
+        "--data",
+        type=Path,
+        required=True,
+        help="directory of seed CSV files, one per source table (TABLE.csv, empty field = NULL)",
+    )
+    baseline.add_argument("--out", type=Path, default=Path("out/baseline"), help="output directory")
+    baseline.set_defaults(run=_baseline)
     return parser
 
 
