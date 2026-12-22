@@ -14,6 +14,8 @@ from etlmig.inventory_report import render_inventory
 from etlmig.parser import load_repository
 from etlmig.plan_report import render_plan
 from etlmig.planner import build_plan
+from etlmig.reconcile import reconcile
+from etlmig.reconcile_report import render_html, render_markdown
 
 
 def _columns(rows: Sequence[Sequence[object]]) -> str:
@@ -95,6 +97,40 @@ def _baseline(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reconcile(args: argparse.Namespace) -> int:
+    result = reconcile(
+        load_repository(args.exports),
+        args.baseline,
+        args.candidate,
+        args.label,
+        args.mapping,
+        args.sample,
+    )
+    rows: list[Sequence[object]] = [
+        ("Mapping", "Table", "Baseline rows", "Rebuild rows", "Verdict")
+    ]
+    for mapping in result.mappings:
+        for table in mapping.tables:
+            rebuilt = "no output" if table.candidate_rows is None else table.candidate_rows
+            verdict = "PASS" if table.passed else "FAIL"
+            rows.append((mapping.mapping, table.table, table.baseline_rows, rebuilt, verdict))
+    print(f"Reconciling {args.label} against the baseline")
+    print()
+    print(_columns(rows))
+    for mapping in result.mappings:
+        for table in mapping.tables:
+            for problem in table.problems:
+                print(f"  {table.table}: {problem}")
+    print()
+    passed = sum(mapping.passed for mapping in result.mappings)
+    verdict = "PASS" if result.passed else "FAIL"
+    print(f"{verdict}: {passed} of {len(result.mappings)} mapping(s) match the baseline")
+    _write(args.out / "reconciliation.md", render_markdown(result))
+    _write(args.out / "reconciliation.html", render_html(result))
+    print(f"Wrote reconciliation.md and reconciliation.html to {args.out.as_posix()}")
+    return 0 if result.passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="etlmig",
@@ -118,7 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
         "transformation and expression, a complexity score per mapping, and the constructs "
         "that need manual attention.",
     )
-    assess.add_argument("--out", type=Path, default=Path("out/assess"), help="report directory")
+    assess.add_argument(
+        "--out", type=Path, default=Path("out/assess"), metavar="DIR", help="report directory"
+    )
     assess.set_defaults(run=_assess)
 
     plan = commands.add_parser(
@@ -130,7 +168,9 @@ def build_parser() -> argparse.ArgumentParser:
         "migration sequence in waves as Markdown, JSON and a Mermaid graph. A dependency "
         "cycle is reported as an error.",
     )
-    plan.add_argument("--out", type=Path, default=Path("out/plan"), help="report directory")
+    plan.add_argument(
+        "--out", type=Path, default=Path("out/plan"), metavar="DIR", help="report directory"
+    )
     plan.set_defaults(run=_plan)
 
     baseline = commands.add_parser(
@@ -146,10 +186,58 @@ def build_parser() -> argparse.ArgumentParser:
         "--data",
         type=Path,
         required=True,
+        metavar="DIR",
         help="directory of seed CSV files, one per source table (TABLE.csv, empty field = NULL)",
     )
-    baseline.add_argument("--out", type=Path, default=Path("out/baseline"), help="output directory")
+    baseline.add_argument(
+        "--out", type=Path, default=Path("out/baseline"), metavar="DIR", help="output directory"
+    )
     baseline.set_defaults(run=_baseline)
+
+    check = commands.add_parser(
+        "reconcile",
+        parents=[exports],
+        help="compare a rebuild's output with the baseline and report parity",
+        description="Compare each target table a rebuild produced with the baseline: row "
+        "counts, column set, null count, sum and checksum per column, and a row by row diff "
+        "on the table's key with a sample of the differences. Writes a Markdown and an HTML "
+        "report. Exits with 1 when any mapping fails.",
+    )
+    check.add_argument(
+        "--baseline",
+        type=Path,
+        required=True,
+        metavar="DIR",
+        help="directory written by etlmig baseline",
+    )
+    check.add_argument(
+        "--candidate",
+        type=Path,
+        required=True,
+        metavar="DIR",
+        help="directory of rebuild output, one TABLE.jsonl per target table",
+    )
+    check.add_argument(
+        "--label", required=True, metavar="NAME", help="name of the rebuild, shown in the report"
+    )
+    check.add_argument(
+        "--mapping",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="mapping to reconcile; repeat for several (default: every mapping with a baseline)",
+    )
+    check.add_argument(
+        "--sample",
+        type=int,
+        default=10,
+        metavar="N",
+        help="differences to show per table (default: 10)",
+    )
+    check.add_argument(
+        "--out", type=Path, default=Path("out/reconcile"), metavar="DIR", help="report directory"
+    )
+    check.set_defaults(run=_reconcile)
     return parser
 
 
