@@ -1,0 +1,11 @@
+CUSTOMER_ID,FIRST_NAME,LAST_NAME,EMAIL,REGION_CODE,STATUS,CREATED_DATE
+105,Elena,Petrova,elena.petrova@example.net,ZZ,A,2022-05-30
+102,Liam,O'CONNOR,liam.oconnor@example.org,QC,A,2020-07-01
+110,Sam,Okafor,sam.okafor@example.com,MB,A,2021-06-21
+101,  ava ,THOMPSON,Ava.Thompson@Example.com,on,A,2019-03-14
+104,Mia,Chen,,AB,A,2018-01-09
+107,Grace,Lee,grace.lee@example.com,ON,I,2017-08-08
+103,noah,,noah@mail.example,bc,A,2021-11-23
+108,Jean-Luc,MARTIN, JL.Martin@example.org ,QC,A,2024-01-05
+106,Omar,Haddad,omar.haddad@example.com,,A,2023-02-17
+109,Priya,Nair,priya.nair.example.com,NS,A,2020-10-10
