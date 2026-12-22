@@ -1,0 +1,118 @@
+# Azure Pipelines definition with the same stages as .github/workflows/ci.yml:
+# lint and unit tests first, then the PySpark and SQL Server parity jobs.
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  # Not a secret. This is a throwaway sa password for the SQL Server container that the
+  # SQL Server parity job starts and discards. Nothing else uses it.
+  MSSQL_SA_PASSWORD: Throwaway-CI-Passw0rd
+  UV_VERSION: 0.13.7
+  REBUILT: --mapping m_DIM_CUSTOMER --mapping m_FACT_CLAIM --mapping m_AGG_CLAIM_MONTHLY
+
+resources:
+  containers:
+    - container: sqlserver
+      image: mcr.microsoft.com/mssql/server:2022-latest
+      env:
+        ACCEPT_EULA: "Y"
+        MSSQL_SA_PASSWORD: ${{ variables.MSSQL_SA_PASSWORD }}
+      ports:
+        - 1433:1433
+
+stages:
+  - stage: test
+    displayName: Lint and unit tests
+    jobs:
+      - job: lint_and_test
+        displayName: Lint and unit tests
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.12"
+          - script: python -m pip install uv==$(UV_VERSION) && uv sync --locked
+            displayName: Install
+          - script: uv run ruff check .
+            displayName: Lint
+          - script: uv run ruff format --check .
+            displayName: Check formatting
+          - script: uv run pytest
+            displayName: Unit tests
+          - script: |
+              uv run etlmig assess samples/powercenter
+              uv run etlmig plan samples/powercenter
+            displayName: Assess and plan the sample repository
+
+  - stage: parity
+    displayName: Parity
+    dependsOn: test
+    jobs:
+      - job: pyspark
+        displayName: PySpark parity
+        steps:
+          - task: JavaToolInstaller@0
+            inputs:
+              versionSpec: "17"
+              jdkArchitectureOption: x64
+              jdkSourceOption: PreInstalled
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.12"
+          - script: python -m pip install uv==$(UV_VERSION) && uv sync --locked --group spark
+            displayName: Install with PySpark
+          - script: uv run etlmig baseline samples/powercenter --data samples/data --out out/baseline
+            displayName: Produce the legacy baseline
+          - script: >
+              uv run python -m rebuilds.spark.run
+              --exports samples/powercenter --data samples/data
+              --baseline out/baseline --out out/rebuild/pyspark
+            displayName: Run the PySpark rebuilds
+          - script: >
+              uv run etlmig reconcile samples/powercenter
+              --baseline out/baseline --candidate out/rebuild/pyspark
+              --label "PySpark rebuilds" $(REBUILT) --out out/reconcile/pyspark
+            displayName: Reconcile the PySpark output with the baseline
+          - task: PublishPipelineArtifact@1
+            condition: always()
+            inputs:
+              targetPath: out/reconcile/pyspark
+              artifact: reconciliation-pyspark
+
+      - job: sqlserver
+        displayName: SQL Server parity
+        services:
+          sqlserver: sqlserver
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.12"
+          - script: python -m pip install uv==$(UV_VERSION) && uv sync --locked --group sqlserver
+            displayName: Install with the SQL Server driver
+          - script: uv run etlmig baseline samples/powercenter --data samples/data --out out/baseline
+            displayName: Produce the legacy baseline
+          - script: >
+              uv run python -m rebuilds.tsql.run
+              --exports samples/powercenter --data samples/data
+              --baseline out/baseline --out out/rebuild/tsql
+            displayName: Run the T-SQL rebuilds on SQL Server
+          - script: >
+              uv run etlmig reconcile samples/powercenter
+              --baseline out/baseline --candidate out/rebuild/tsql
+              --label "T-SQL rebuilds on SQL Server 2022" $(REBUILT) --out out/reconcile/tsql
+            displayName: Reconcile the SQL Server output with the baseline
+          - task: PublishPipelineArtifact@1
+            condition: always()
+            inputs:
+              targetPath: out/reconcile/tsql
+              artifact: reconciliation-sqlserver
