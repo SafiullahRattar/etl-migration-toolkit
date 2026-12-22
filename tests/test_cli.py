@@ -37,3 +37,14 @@ def test_assess_prints_a_summary_and_writes_both_reports(
     assert (tmp_path / "inventory.md").read_text(encoding="utf-8").startswith("# Assessment")
     inventory = json.loads((tmp_path / "inventory.json").read_text(encoding="utf-8"))
     assert [m["name"] for m in inventory["mappings"] if m["band"] == "High"] == ["m_DIM_DEALER"]
+
+
+def test_plan_prints_the_waves_and_writes_both_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["plan", str(EXPORTS), "--out", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "Wave 3: m_FACT_CLAIM" in output
+    assert "```mermaid" in (tmp_path / "plan.md").read_text(encoding="utf-8")
+    plan = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    assert [wave["mappings"] for wave in plan["waves"]][-1] == ["m_AGG_CLAIM_MONTHLY"]

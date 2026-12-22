@@ -11,6 +11,8 @@ from etlmig.errors import ToolkitError
 from etlmig.inventory import build_inventory
 from etlmig.inventory_report import render_inventory
 from etlmig.parser import load_repository
+from etlmig.plan_report import render_plan
+from etlmig.planner import build_plan
 
 
 def _columns(rows: Sequence[Sequence[object]]) -> str:
@@ -66,6 +68,21 @@ def _assess(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plan(args: argparse.Namespace) -> int:
+    repository = load_repository(args.exports)
+    plan = build_plan(repository)
+    print(f"{len(plan.sequence)} mappings in {len(plan.waves)} waves")
+    print()
+    for number, wave in enumerate(plan.waves, start=1):
+        print(f"Wave {number}: {', '.join(wave)}")
+    print()
+    print(f"Workflow order: {', '.join(plan.workflow_order)}")
+    _write(args.out / "plan.md", render_plan(plan, repository, build_inventory(repository)))
+    _write_json(args.out / "plan.json", plan.to_json())
+    print(f"Wrote plan.md and plan.json to {args.out.as_posix()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="etlmig",
@@ -91,6 +108,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     assess.add_argument("--out", type=Path, default=Path("out/assess"), help="report directory")
     assess.set_defaults(run=_assess)
+
+    plan = commands.add_parser(
+        "plan",
+        parents=[exports],
+        help="sequence the mappings into migration waves by dependency",
+        description="Build the dependency graph across mappings and workflows (a table loaded "
+        "by one mapping and read or looked up by another, plus workflow links) and write the "
+        "migration sequence in waves as Markdown, JSON and a Mermaid graph. A dependency "
+        "cycle is reported as an error.",
+    )
+    plan.add_argument("--out", type=Path, default=Path("out/plan"), help="report directory")
+    plan.set_defaults(run=_plan)
     return parser
 
 
@@ -101,7 +130,3 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ToolkitError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())
